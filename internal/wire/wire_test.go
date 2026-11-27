@@ -501,6 +501,66 @@ func TestANameTakenBackIsWrittenAndPointedToAgain(t *testing.T) {
 	}
 }
 
+// Records added together are all in the message or none is: when the
+// second does not fit, the first is taken back with it, and the message
+// is what it was, to be added to still.
+func TestRecordsAddedTogetherAreAllThereOrNone(t *testing.T) {
+	t.Parallel()
+
+	host := []string{"kitchen", "local"}
+	address := func(last byte) wire.Record {
+		return wire.Record{
+			Name: host, Class: wire.ClassIN, TTL: 120, Flush: true,
+			Data: wire.Address{Addr: netip.AddrFrom4([4]byte{192, 0, 2, last})},
+		}
+	}
+
+	// Twelve bytes of header, twenty-nine of the first address with its
+	// name in full and sixteen of each one after, its name pointed to.
+	for limit, fit := range map[int]int{56: 1, 57: 2, 72: 2, 73: 3} {
+		message := wire.NewBuilder(nil, wire.Header{Response: true}, wire.Options{Limit: limit})
+		if err := message.Answer(address(1)); err != nil {
+			t.Fatal(err)
+		}
+
+		before := slices.Clone(message.Bytes())
+
+		err := message.AdditionalSet([]wire.Record{address(2), address(3)})
+		if fit == 3 && err != nil || fit < 3 && !errors.Is(err, wire.ErrFull) {
+			t.Fatalf("two records where %d fit: %v", fit-1, err)
+		}
+
+		if fit < 3 && !bytes.Equal(message.Bytes(), before) {
+			t.Errorf(
+				"two records where %d fit left the message %q, want it as it was: %q",
+				fit-1,
+				message.Bytes(),
+				before,
+			)
+		}
+
+		if fit == 2 {
+			if err = message.Additional(address(2)); err != nil {
+				t.Errorf("one record where one fits, after two were taken back: %v", err)
+			}
+		}
+
+		read, err := wire.Parse(message.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(read.Answers)+len(read.Additionals) != fit {
+			t.Errorf(
+				"a message of %d bytes holds %d records, want %d",
+				limit,
+				len(read.Answers)+len(read.Additionals),
+				fit,
+			)
+		}
+	}
+}
+
 // A name written in full more than once, as the target of an SRV record
 // is in an answer to a resolver, is pointed to where it was first.
 func TestANameWrittenTwiceInFullIsPointedToWhereItWasFirst(t *testing.T) {

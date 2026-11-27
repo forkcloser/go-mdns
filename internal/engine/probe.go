@@ -194,12 +194,7 @@ func (e *Engine) announce(stood *standing) {
 			})
 		})
 
-		stood.link.respond(unheard, false)
-
-		for _, record := range unheard {
-			record.told = e.now
-			delete(stood.link.out, record)
-		}
+		stood.link.respond(unheard, e.now)
 
 		stood.said++
 		stood.heard()

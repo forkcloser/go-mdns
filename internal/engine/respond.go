@@ -429,6 +429,7 @@ func (l *link) denial(key string) *owned {
 		key: key,
 	}
 	said.raw, _ = wire.AppendData(nil, said.record.Data)
+	said.told = l.lately[said.what()]
 
 	if l.denials == nil {
 		l.denials = map[string]*owned{}
@@ -547,19 +548,35 @@ func (e *Engine) replies(heard *link) {
 
 	slices.SortFunc(due, func(one, other *owned) int { return cmp.Compare(one.seq, other.seq) })
 
-	// What was withdrawn since it was to be said is not said, and is not
-	// taken for said either: it may stand again within the second.
-	due = heard.still(due)
-
-	for _, record := range due {
-		record.told = e.now
-	}
-
-	heard.respond(due, false)
+	heard.respond(heard.whole(heard.still(due)), e.now)
 
 	if !next.IsZero() {
 		heard.replying = e.at(next, func() { e.replies(heard) })
 	}
+}
+
+// whole is records, and with each that is this host's alone every other
+// of its name and type that stands on the link: one that came after the
+// question is answered with those it was asked with, since an answer
+// without it has its hearers forget it (RFC 6762 section 10.2).
+func (l *link) whole(records []*owned) []*owned {
+	said := slices.Clone(records)
+
+	for _, record := range records {
+		if !record.unique() {
+			continue
+		}
+
+		for _, member := range l.with(record.key, record.record.Type()) {
+			if member.unique() && !slices.Contains(said, member) {
+				said = append(said, member)
+			}
+		}
+	}
+
+	slices.SortFunc(said, func(one, other *owned) int { return cmp.Compare(one.seq, other.seq) })
+
+	return said
 }
 
 // repeated takes a record another host said to all: what this host was
@@ -654,20 +671,28 @@ func (l *link) goes(record *owned) []*owned {
 	}
 }
 
-// respond says records to all on the link: as they are, with what goes
-// with them, or as a goodbye.
-func (l *link) respond(records []*owned, goodbye bool) {
-	l.write(records, goodbye, l.say)
+// respond says records to all on the link, at a time, with what goes
+// with them.
+func (l *link) respond(records []*owned, now time.Time) {
+	l.write(records, false, l.say, now)
+}
+
+// goodbye takes records back from all on the link.
+func (l *link) goodbye(records []*owned) {
+	l.write(records, true, l.say, time.Time{})
 }
 
 // respondTo says records to one host alone.
 func (l *link) respondTo(records []*owned, dest netip.AddrPort) {
-	l.write(records, false, func(message []byte) { _ = l.wire.Unicast(message, dest) })
+	l.write(records, false, func(message []byte) { _ = l.wire.Unicast(message, dest) }, time.Time{})
 }
 
 // write writes records as an answer, in as many messages as it takes,
-// and hands each to be sent.
-func (l *link) write(records []*owned, goodbye bool, send func([]byte)) {
+// and hands each to be sent. all is when they are said to all, and zero
+// when they are not: what all have heard is not to be said to them
+// again within a second (RFC 6762 section 6), whether it was asked for
+// or went along, and need not be answered again.
+func (l *link) write(records []*owned, goodbye bool, send func([]byte), all time.Time) {
 	if len(records) == 0 {
 		return
 	}
@@ -679,9 +704,16 @@ func (l *link) write(records []*owned, goodbye bool, send func([]byte)) {
 	for _, record := range records {
 		record.given = !goodbye
 
+		if !all.IsZero() {
+			l.told(record, all)
+		}
+
+		// What is taken back was not said: said again, it is news.
 		said := record.record
 		if goodbye {
 			said.TTL, said.Flush = 0, false
+
+			delete(l.lately, record.what())
 		}
 
 		if !errors.Is(message.Answer(said), wire.ErrFull) {
@@ -705,20 +737,91 @@ func (l *link) write(records []*owned, goodbye bool, send func([]byte)) {
 	}
 
 	if !goodbye {
-		l.accompany(message, records)
+		l.accompany(message, records, all)
 	}
 
 	send(message.Bytes())
 }
 
 // accompany adds to a message what goes with its answers, as far as
-// there is room: it is asked for when it is not there.
-func (l *link) accompany(message *wire.Builder, answers []*owned) {
-	for _, record := range l.additional(answers) {
-		if message.Additional(record.record) == nil {
+// there is room: it is asked for when it is not there. What all heard
+// less than a second before does not go along to all. Records that are
+// this host's alone go along with every other of their name and type or
+// not at all, in room and in time: one without the others has its
+// hearers forget them (RFC 6762 section 10.2).
+func (l *link) accompany(message *wire.Builder, answers []*owned, all time.Time) {
+	var set []*owned
+
+	for left := l.additional(answers); len(left) > 0; {
+		set, left = whole(left)
+
+		heard := !all.IsZero() && !slices.ContainsFunc(set, func(record *owned) bool {
+			return all.Sub(record.told) >= sayEvery
+		})
+		if heard {
+			continue
+		}
+
+		records := make([]wire.Record, len(set))
+		for index, record := range set {
+			records[index] = record.record
+		}
+
+		if message.AdditionalSet(records) != nil {
+			continue
+		}
+
+		for _, record := range set {
 			record.given = true
+
+			if !all.IsZero() {
+				l.told(record, all)
+			}
 		}
 	}
+}
+
+// told takes a record as said to all on the link at a time: it is not
+// to be said to them again within a second (RFC 6762 section 6), and
+// need not be answered again. The link remembers it for that second by
+// what it is, for a record made anew.
+func (l *link) told(record *owned, now time.Time) {
+	record.told = now
+	delete(l.out, record)
+
+	if !now.Equal(l.swept) {
+		for what, when := range l.lately {
+			if now.Sub(when) >= sayEvery {
+				delete(l.lately, what)
+			}
+		}
+
+		l.swept = now
+	}
+
+	if l.lately == nil {
+		l.lately = map[string]time.Time{}
+	}
+
+	l.lately[record.what()] = now
+}
+
+// whole takes from records the first and what is said with it, every
+// other record of its name and type when it is this host's alone, and
+// leaves the rest.
+func whole(records []*owned) (set, rest []*owned) {
+	first := records[0]
+
+	for _, record := range records {
+		if record == first || first.unique() && record.unique() &&
+			record.key == first.key && record.record.Type() == first.record.Type() {
+			set = append(set, record)
+		} else {
+			rest = append(rest, record)
+		}
+	}
+
+	return set, rest
 }
 
 // alone sends a record that fits no message of the link's in one of its

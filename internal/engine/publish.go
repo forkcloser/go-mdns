@@ -117,6 +117,11 @@ func (o *owned) is(key string, kind uint16, raw []byte) bool {
 	return o.key == key && o.record.Type() == kind && bytes.Equal(o.raw, raw)
 }
 
+// what is the record by what it is: name, type, data.
+func (o *owned) what() string {
+	return fmt.Sprintf("%s\x00%d\x00%s", o.key, o.record.Type(), o.raw)
+}
+
 // defaultHostTTL is how long a host's addresses may be remembered when
 // a Set does not say: what RFC 6762 section 10 recommends.
 const defaultHostTTL = 120
@@ -442,7 +447,9 @@ func (e *Engine) resolve(stood *standing) []*owned {
 		}
 
 		e.seq++
-		resolved = append(resolved, &owned{record: record, raw: raw, key: key, seq: e.seq})
+		made := &owned{record: record, raw: raw, key: key, seq: e.seq}
+		made.told = stood.link.lately[made.what()]
+		resolved = append(resolved, made)
 	}
 
 	return resolved
@@ -557,7 +564,7 @@ func (e *Engine) readdressed(stood *standing) {
 		})
 	})
 
-	stood.link.respond(last, true)
+	stood.link.goodbye(last)
 	e.announce(stood)
 }
 
@@ -606,9 +613,9 @@ func (e *Engine) update(published *Publication, records []wire.Record) error {
 
 		// What others may say too is not replaced by what is new: it is
 		// said goodbye to, by whichever set said it.
-		stood.link.respond(slices.DeleteFunc(slices.Clone(before), func(old *owned) bool {
+		stood.link.goodbye(slices.DeleteFunc(slices.Clone(before), func(old *owned) bool {
 			return old.unique() || !old.given || slices.Contains(stood.records, old) || stood.link.kept(old, stood)
-		}), true)
+		}))
 	}
 
 	// Said now, or as soon as ten a minute allows.
@@ -661,9 +668,9 @@ func (e *Engine) end(published *Publication, why error) {
 		// What another set says here too is not gone; and what others
 		// may say too may have been said by a set that is gone, this one
 		// having said nothing yet.
-		via.respond(slices.DeleteFunc(slices.Clone(stood.records), func(old *owned) bool {
+		via.goodbye(slices.DeleteFunc(slices.Clone(stood.records), func(old *owned) bool {
 			return via.kept(old, stood) || !old.given || !stood.live && old.unique()
-		}), true)
+		}))
 
 		via.standing = slices.DeleteFunc(via.standing, func(one *standing) bool { return one == stood })
 		forget(&standing{link: via}, stood.records)
