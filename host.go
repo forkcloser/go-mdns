@@ -158,10 +158,20 @@ func (p *Peer) host(ctx context.Context) (Name, error) {
 	}
 
 	p.mu.Lock()
-	p.held = held
+
+	closed := p.closed
+	if !closed {
+		p.held = held
+		p.keeping.Go(func() { p.keepHost(held) })
+	}
+
 	p.mu.Unlock()
 
-	p.keeping.Go(func() { p.keepHost(held) })
+	if closed {
+		_ = held.published.Close()
+
+		return nil, ErrClosed
+	}
 
 	return Name{held.label, local}, nil
 }

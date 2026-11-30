@@ -120,9 +120,13 @@ type Peer struct {
 	// claiming is held while a host's name is asked for, so that one is
 	// asked for at a time.
 	claiming sync.Mutex
-	// mu guards what follows: the name held, the hosts announced for
-	// others, and the services announced.
+	// mu guards what follows: whether the Peer has closed, the name
+	// held, the hosts announced for others, and the services announced.
+	// What is kept is started with it held and the Peer not closed: Close
+	// waits for what was started before it, and a wait group is not to
+	// be added to while it is waited on.
 	mu        sync.Mutex
+	closed    bool
 	held      *claim
 	others    map[string]*elsewhere
 	announced []*Announcement
@@ -172,6 +176,10 @@ func Open(ctx context.Context, cfg Config) (*Peer, error) {
 // and Ask in flight ends with it.
 func (p *Peer) Close() error {
 	p.stop()
+
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
 
 	err := p.engine.Close()
 	p.keeping.Wait()
