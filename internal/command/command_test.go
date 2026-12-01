@@ -590,6 +590,9 @@ func TestANetworkLookedAt(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// The host and the service have been said their three times.
+		time.Sleep(5 * time.Second)
+
 		found := map[string]any{
 			"event": "found",
 			"name":  "Kitchen display",
@@ -618,6 +621,11 @@ func TestANetworkLookedAt(t *testing.T) {
 			"looking up":               {args: []string{"lookup", "kitchen"}, says: []map[string]any{{"event": "found", "name": "kitchen", "addresses": []any{"192.0.2.2"}}}},
 			"looking up what is not":   {args: []string{"lookup", "--timeout", "2s", "pantry"}, code: command.Failed, errs: `not found: the host "pantry", in 2s`},
 		} {
+			// Each looks at a network that has been quiet for a second:
+			// what was said to all a moment ago does not go along with an
+			// answer, and comes a second after it was said, as a change.
+			time.Sleep(time.Second)
+
 			looking := run(t, &network, "", row.args...)
 
 			if code := looking.ended(t); code != row.code || !reflect.DeepEqual(looking.out.lines(t), row.says) ||

@@ -87,7 +87,7 @@ func NewBuilder(buf []byte, header Header, options Options) *Builder {
 
 // Question adds a question.
 func (b *Builder) Question(question Question) error {
-	return b.add(questions, func(out *writer) error {
+	return b.add(questions, 1, func(out *writer) error {
 		if err := out.name(question.Name, true); err != nil {
 			return err
 		}
@@ -114,6 +114,10 @@ func (b *Builder) Authority(record Record) error { return b.record(authorities, 
 // Additional adds a record to the additionals.
 func (b *Builder) Additional(record Record) error { return b.record(additionals, record) }
 
+// AdditionalSet adds records to the additionals together: all of them,
+// or none when one does not fit or cannot be written.
+func (b *Builder) AdditionalSet(records []Record) error { return b.record(additionals, records...) }
+
 // Truncated marks the message as cut short, after the fact: what was to
 // be said did not all fit.
 func (b *Builder) Truncated() {
@@ -135,60 +139,71 @@ func (b *Builder) Bytes() []byte {
 	return b.out.buf
 }
 
-func (b *Builder) record(section int, record Record) error {
-	return b.add(section, func(out *writer) error {
-		kind := record.Type()
-		if kind == 0 {
-			return fmt.Errorf("%w: a record with no data", ErrInvalid)
+func (b *Builder) record(section int, records ...Record) error {
+	return b.add(section, len(records), func(out *writer) error {
+		for _, record := range records {
+			if err := b.write(out, record); err != nil {
+				return err
+			}
 		}
-
-		if err := out.name(record.Name, true); err != nil {
-			return err
-		}
-
-		// An OPT record's class is a size, and is written whole.
-		class := record.Class
-		if kind != TypeOPT {
-			class &^= topBit
-		}
-
-		if record.Flush {
-			class |= topBit
-		}
-
-		out.u16(kind)
-		out.u16(class)
-		out.u32(record.TTL)
-
-		sizeAt := len(out.buf)
-		out.u16(0)
-
-		if err := out.data(record.Data, true, !b.legacy); err != nil {
-			return err
-		}
-
-		size := len(out.buf) - sizeAt - 2
-		if size > math.MaxUint16 {
-			return fmt.Errorf("%w: a record of %d bytes", ErrInvalid, size)
-		}
-
-		binary.BigEndian.PutUint16(
-			out.buf[sizeAt:],
-			uint16(size),
-		) // #nosec G115 -- at most MaxUint16, by the check above
 
 		return nil
 	})
 }
 
-// add writes one thing into a section, and takes it back whole when it
-// cannot be written or does not fit.
-func (b *Builder) add(section int, write func(*writer) error) error {
+// write writes one record.
+func (b *Builder) write(out *writer, record Record) error {
+	kind := record.Type()
+	if kind == 0 {
+		return fmt.Errorf("%w: a record with no data", ErrInvalid)
+	}
+
+	if err := out.name(record.Name, true); err != nil {
+		return err
+	}
+
+	// An OPT record's class is a size, and is written whole.
+	class := record.Class
+	if kind != TypeOPT {
+		class &^= topBit
+	}
+
+	if record.Flush {
+		class |= topBit
+	}
+
+	out.u16(kind)
+	out.u16(class)
+	out.u32(record.TTL)
+
+	sizeAt := len(out.buf)
+	out.u16(0)
+
+	if err := out.data(record.Data, true, !b.legacy); err != nil {
+		return err
+	}
+
+	size := len(out.buf) - sizeAt - 2
+	if size > math.MaxUint16 {
+		return fmt.Errorf("%w: a record of %d bytes", ErrInvalid, size)
+	}
+
+	binary.BigEndian.PutUint16(
+		out.buf[sizeAt:],
+		uint16(size),
+	) // #nosec G115 -- at most MaxUint16, by the check above
+
+	return nil
+}
+
+// add writes so many things into a section, and takes them back whole
+// when one cannot be written or they do not fit.
+func (b *Builder) add(section, count int, write func(*writer) error) error {
 	if section < b.section {
 		return fmt.Errorf("%w: a section that was already left", ErrInvalid)
 	}
 
-	if b.counts[section] == math.MaxUint16 {
+	if int(b.counts[section])+count > math.MaxUint16 {
 		return ErrFull
 	}
 
@@ -207,7 +222,7 @@ func (b *Builder) add(section int, write func(*writer) error) error {
 	}
 
 	b.section = section
-	b.counts[section]++
+	b.counts[section] += uint16(count) // #nosec G115 -- at most MaxUint16 with it, by the check above
 
 	return nil
 }

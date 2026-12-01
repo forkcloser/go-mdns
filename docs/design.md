@@ -246,7 +246,7 @@ MTU (§17), and the IP TTL of what a link sends (§11).
 | §7 service names | held to RFC 6335 and to `_tcp` or `_udp` when announced; taken as they come when found |
 | §7.1 subtypes | announced and browsed, as any label of up to 63 bytes |
 | §9 service types | every type announced is said under `_services._dns-sd._udp`; enumerated by `ServiceTypes` |
-| §12 additional records | sends an instance's SRV, TXT and addresses with its PTR, and a host's addresses with an SRV; asks for them when another does not |
+| §12 additional records | sends an instance's SRV, TXT and addresses with its PTR, and a host's addresses with an SRV, but for what it said to all less than a second before, and a set that is its own alone whole or not at all; asks for them when another does not |
 
 ## How the network is known
 

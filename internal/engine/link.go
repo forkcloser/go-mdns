@@ -46,6 +46,13 @@ type link struct {
 	replying *timer
 	held     map[netip.Addr]*held
 	denials  map[string]*owned
+	// lately is when what was said to all on the link in the last second
+	// was said, by what it is, and swept when what is older was last
+	// taken out of it. A record made anew that is what one before it
+	// was, an address that came back or the word of what a name has not,
+	// was said when that one was.
+	lately map[string]time.Time
+	swept  time.Time
 }
 
 // linked takes a link that came up, changed or went down.

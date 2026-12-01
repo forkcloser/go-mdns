@@ -310,7 +310,10 @@ func TestQuestionsAreAnswered(t *testing.T) {
 		}
 
 		// An address of the other family: that there is none. Asked in
-		// another case, and for any class.
+		// another case, and for any class; and a second later, since that
+		// word went along with the address, to all.
+		time.Sleep(time.Second)
+
 		said, after = asked(wire.Question{Name: []string{"KITCHEN", "Local"}, Type: wire.TypeAAAA, Class: 255})
 		if want := (wire.Message{Header: answers(), Answers: []wire.Record{denial()}}); after != 0 ||
 			!reflect.DeepEqual(said.Message, want) {
@@ -320,6 +323,8 @@ func TestQuestionsAreAnswered(t *testing.T) {
 		// A service of the type: after a while, with what will be asked
 		// for next.
 		service := service()
+
+		time.Sleep(time.Second)
 
 		said, after = asked(query(typeName(), wire.TypePTR))
 		if want := (wire.Message{Header: answers(), Answers: service[:1], Additionals: []wire.Record{service[1], service[2], address(1, true), denial()}}); after < 20*time.Millisecond ||
@@ -895,7 +900,7 @@ func TestAHostsAddresses(t *testing.T) {
 		// Other addresses on an interface: said there, at once, with no
 		// asking; one that is not to be said is not. The address of the
 		// other family comes with its own link, a moment after, and the
-		// first, which was said that moment, only goes along with it.
+		// first, which was said that moment, is not said with it.
 		changed := time.Now()
 
 		machine.Plug(mdnstest.Port{Interface: "en1", Wire: wifi, Addrs: []netip.Prefix{
@@ -915,7 +920,7 @@ func TestAHostsAddresses(t *testing.T) {
 
 		for _, want := range []wire.Message{
 			{Header: answers(), Answers: []wire.Record{address(12, true)}, Additionals: []wire.Record{denial()}},
-			{Header: answers(), Answers: []wire.Record{ipv6}, Additionals: []wire.Record{address(12, true)}},
+			{Header: answers(), Answers: []wire.Record{ipv6}},
 		} {
 			if got := other.next(); got.on != "eth1" || !got.at.Equal(changed) ||
 				!reflect.DeepEqual(got.Message, want) {
