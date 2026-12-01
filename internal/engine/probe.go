@@ -174,7 +174,12 @@ func (e *Engine) settle(stood *standing) {
 	e.told(stood.pub)
 }
 
-// announce says a standing's records to all, now and twice more.
+// announce says a standing's records to all, now and twice more. A
+// record said to all less than a second ago, in an answer or when the
+// set was last said, is left out: the link has heard it, and is not to
+// hear it again so soon (RFC 6762 section 6). One that is this host's
+// alone is left out only with every other of its name and type: said
+// without them, it has its hearers forget them (10.2).
 func (e *Engine) announce(stood *standing) {
 	e.cancel(stood.timer)
 
@@ -183,9 +188,15 @@ func (e *Engine) announce(stood *standing) {
 	var again func()
 
 	again = func() {
-		stood.link.respond(stood.records, false)
+		unheard := slices.DeleteFunc(slices.Clone(stood.records), func(record *owned) bool {
+			return !slices.ContainsFunc(stood.set(record), func(member *owned) bool {
+				return e.now.Sub(member.told) >= sayEvery
+			})
+		})
 
-		for _, record := range stood.records {
+		stood.link.respond(unheard, false)
+
+		for _, record := range unheard {
 			record.told = e.now
 			delete(stood.link.out, record)
 		}

@@ -547,11 +547,15 @@ func (e *Engine) replies(heard *link) {
 
 	slices.SortFunc(due, func(one, other *owned) int { return cmp.Compare(one.seq, other.seq) })
 
+	// What was withdrawn since it was to be said is not said, and is not
+	// taken for said either: it may stand again within the second.
+	due = heard.still(due)
+
 	for _, record := range due {
 		record.told = e.now
 	}
 
-	heard.respond(heard.still(due), false)
+	heard.respond(due, false)
 
 	if !next.IsZero() {
 		heard.replying = e.at(next, func() { e.replies(heard) })
