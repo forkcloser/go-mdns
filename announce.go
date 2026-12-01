@@ -95,11 +95,11 @@ func (p *Peer) Announce(ctx context.Context, service Service) (*Announcement, er
 	life, stop := context.WithCancel(p.life)
 	announced.stop = stop
 
-	p.mu.Lock()
-	p.announced = append(p.announced, announced)
-	p.mu.Unlock()
+	if !p.keeps(life, announced) {
+		announced.end(ErrClosed)
 
-	p.keeping.Go(func() { announced.keep(life) })
+		return nil, ErrClosed
+	}
 
 	if announced.elsewhere != nil {
 		return announced, nil
@@ -130,6 +130,22 @@ func (p *Peer) Announce(ctx context.Context, service Service) (*Announcement, er
 			return announced, nil
 		}
 	}
+}
+
+// keeps has the Peer keep a service announced, and says whether it
+// does: one that has closed keeps nothing more.
+func (p *Peer) keeps(life context.Context, announced *Announcement) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.closed {
+		return false
+	}
+
+	p.announced = append(p.announced, announced)
+	p.keeping.Go(func() { announced.keep(life) })
+
+	return true
 }
 
 // Name is the instance name the service is announced under now: the one
